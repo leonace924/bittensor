@@ -195,11 +195,201 @@ def test_transfer_extrinsic_insufficient_balance(subtensor, fake_wallet, mocker)
     # Asserts
     mocked_is_valid_address.assert_called_once_with(fake_destination)
     mocked_unlock_key.assert_called_once_with(fake_wallet, False)
-    mocked_get_balance.assert_called_once()
+    mocked_get_balance.assert_called_once_with(
+        fake_wallet.coldkeypub.ss58_address,
+        block=subtensor.substrate.get_block_number.return_value,
+    )
     mocked_get_existential_deposit.assert_called_once_with(
         block=subtensor.substrate.get_block_number.return_value
     )
     assert result.success is False
+    assert "Not enough balance" in result.message
+
+
+def test_transfer_extrinsic_insufficient_balance_for_fee(subtensor, fake_wallet, mocker):
+    """Tests transfer when balance is sufficient for amount but insufficient for fee."""
+    # Preps
+    fake_wallet.coldkeypub.ss58_address = "fake_ss58_address"
+    fake_destination = "valid_ss58_address"
+    fake_amount = Balance(1000)
+    transfer_fee = Balance(100)
+    existential_deposit = Balance(1)
+
+    mocked_is_valid_address = mocker.patch.object(
+        transfer,
+        "is_valid_bittensor_address_or_public_key",
+        return_value=True,
+    )
+    mocked_unlock_key = mocker.patch.object(
+        transfer.ExtrinsicResponse,
+        "unlock_wallet",
+        return_value=ExtrinsicResponse(success=True, message="Unlocked"),
+    )
+    mocked_get_chain_head = mocker.patch.object(
+        subtensor.substrate, "get_chain_head", return_value="some_block_hash"
+    )
+    # Balance is exactly amount, but not enough for amount + fee + existential_deposit
+    mocked_get_balance = mocker.patch.object(
+        subtensor,
+        "get_balance",
+        return_value=fake_amount,  # Balance equals amount, but insufficient for fee
+    )
+    mocked_get_existential_deposit = mocker.patch.object(
+        subtensor, "get_existential_deposit", return_value=existential_deposit
+    )
+    subtensor.get_transfer_fee = mocker.patch.object(
+        subtensor, "get_transfer_fee", return_value=transfer_fee
+    )
+
+    # Call
+    result = transfer.transfer_extrinsic(
+        subtensor=subtensor,
+        wallet=fake_wallet,
+        destination_ss58=fake_destination,
+        amount=fake_amount,
+        transfer_all=False,
+        mev_protection=DEFAULT_MEV_PROTECTION,
+        wait_for_inclusion=True,
+        wait_for_finalization=True,
+        keep_alive=True,
+    )
+
+    # Asserts
+    mocked_is_valid_address.assert_called_once_with(fake_destination)
+    mocked_unlock_key.assert_called_once_with(fake_wallet, False)
+    mocked_get_balance.assert_called_once_with(
+        fake_wallet.coldkeypub.ss58_address,
+        block=subtensor.substrate.get_block_number.return_value,
+    )
+    mocked_get_existential_deposit.assert_called_once_with(
+        block=subtensor.substrate.get_block_number.return_value
+    )
+    assert result.success is False
+    assert "Not enough balance" in result.message
+
+
+def test_transfer_extrinsic_insufficient_balance_for_fee_keep_alive_false(
+    subtensor, fake_wallet, mocker
+):
+    """Tests transfer when balance is sufficient for amount but insufficient for fee (keep_alive=False)."""
+    # Preps
+    fake_wallet.coldkeypub.ss58_address = "fake_ss58_address"
+    fake_destination = "valid_ss58_address"
+    fake_amount = Balance(1000)
+    transfer_fee = Balance(100)
+
+    mocked_is_valid_address = mocker.patch.object(
+        transfer,
+        "is_valid_bittensor_address_or_public_key",
+        return_value=True,
+    )
+    mocked_unlock_key = mocker.patch.object(
+        transfer.ExtrinsicResponse,
+        "unlock_wallet",
+        return_value=ExtrinsicResponse(success=True, message="Unlocked"),
+    )
+    mocked_get_chain_head = mocker.patch.object(
+        subtensor.substrate, "get_chain_head", return_value="some_block_hash"
+    )
+    # Balance is exactly amount, but not enough for amount + fee
+    mocked_get_balance = mocker.patch.object(
+        subtensor,
+        "get_balance",
+        return_value=fake_amount,  # Balance equals amount, but insufficient for fee
+    )
+    mocked_get_existential_deposit = mocker.patch.object(
+        subtensor, "get_existential_deposit", return_value=Balance(1)
+    )
+    subtensor.get_transfer_fee = mocker.patch.object(
+        subtensor, "get_transfer_fee", return_value=transfer_fee
+    )
+
+    # Call
+    result = transfer.transfer_extrinsic(
+        subtensor=subtensor,
+        wallet=fake_wallet,
+        destination_ss58=fake_destination,
+        amount=fake_amount,
+        transfer_all=False,
+        mev_protection=DEFAULT_MEV_PROTECTION,
+        wait_for_inclusion=True,
+        wait_for_finalization=True,
+        keep_alive=False,
+    )
+
+    # Asserts
+    mocked_is_valid_address.assert_called_once_with(fake_destination)
+    mocked_unlock_key.assert_called_once_with(fake_wallet, False)
+    mocked_get_balance.assert_called_once_with(
+        fake_wallet.coldkeypub.ss58_address,
+        block=subtensor.substrate.get_block_number.return_value,
+    )
+    # When keep_alive=False, existential_deposit is set to 0 without calling get_existential_deposit
+    mocked_get_existential_deposit.assert_not_called()
+    assert result.success is False
+    assert "Not enough balance" in result.message
+
+
+def test_transfer_extrinsic_insufficient_balance_transfer_all(subtensor, fake_wallet, mocker):
+    """Tests transfer_all when balance after fee is less than existential deposit."""
+    # Preps
+    fake_wallet.coldkeypub.ss58_address = "fake_ss58_address"
+    fake_destination = "valid_ss58_address"
+    transfer_fee = Balance(100)
+    existential_deposit = Balance(50)
+    # Balance is less than fee + existential_deposit
+    balance = Balance(120)  # fee (100) + existential (50) = 150, but we have 120
+
+    mocked_is_valid_address = mocker.patch.object(
+        transfer,
+        "is_valid_bittensor_address_or_public_key",
+        return_value=True,
+    )
+    mocked_unlock_key = mocker.patch.object(
+        transfer.ExtrinsicResponse,
+        "unlock_wallet",
+        return_value=ExtrinsicResponse(success=True, message="Unlocked"),
+    )
+    mocked_get_chain_head = mocker.patch.object(
+        subtensor.substrate, "get_chain_head", return_value="some_block_hash"
+    )
+    mocked_get_balance = mocker.patch.object(
+        subtensor,
+        "get_balance",
+        return_value=balance,
+    )
+    mocked_get_existential_deposit = mocker.patch.object(
+        subtensor, "get_existential_deposit", return_value=existential_deposit
+    )
+    subtensor.get_transfer_fee = mocker.patch.object(
+        subtensor, "get_transfer_fee", return_value=transfer_fee
+    )
+
+    # Call
+    result = transfer.transfer_extrinsic(
+        subtensor=subtensor,
+        wallet=fake_wallet,
+        destination_ss58=fake_destination,
+        amount=None,
+        transfer_all=True,
+        mev_protection=DEFAULT_MEV_PROTECTION,
+        wait_for_inclusion=True,
+        wait_for_finalization=True,
+        keep_alive=True,
+    )
+
+    # Asserts
+    mocked_is_valid_address.assert_called_once_with(fake_destination)
+    mocked_unlock_key.assert_called_once_with(fake_wallet, False)
+    mocked_get_balance.assert_called_once_with(
+        fake_wallet.coldkeypub.ss58_address,
+        block=subtensor.substrate.get_block_number.return_value,
+    )
+    mocked_get_existential_deposit.assert_called_once_with(
+        block=subtensor.substrate.get_block_number.return_value
+    )
+    assert result.success is False
+    assert "Not enough balance to transfer all stake" in result.message
 
 
 def test_transfer_extrinsic_invalid_destination(subtensor, fake_wallet, mocker):
